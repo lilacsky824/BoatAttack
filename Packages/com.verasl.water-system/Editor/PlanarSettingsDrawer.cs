@@ -26,7 +26,7 @@ namespace WaterSystem
 		EditorGUI.PropertyField(resMultiRect, resMulti);
 		position.y += EditorGUIUtility.singleLineHeight;
 		var offset = property.FindPropertyRelative("m_ClipPlaneOffset");
-		EditorGUI.Slider(offsetRect, offset, -0.500f, 0.500f);
+		EditorGUI.Slider(offsetRect, offset, -5.000f, 5.000f);
 		var layerMask = property.FindPropertyRelative("m_ReflectLayers");
 		EditorGUI.PropertyField(layerMaskRect, layerMask);
 		var shadows = property.FindPropertyRelative("m_Shadows");

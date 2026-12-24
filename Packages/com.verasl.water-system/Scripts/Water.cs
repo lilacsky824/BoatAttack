@@ -13,16 +13,8 @@ namespace WaterSystem
     public class Water : MonoBehaviour
     {
         // Singleton
-        private static Water _instance;
-        public static Water Instance
-        {
-            get
-            {
-                if (_instance == null)
-                    _instance = (Water)FindObjectOfType(typeof(Water));
-                return _instance;
-            }
-        }
+        public static Water Instance;
+
         // Script references
         private PlanarReflections _planarReflections;
 
@@ -61,6 +53,18 @@ namespace WaterSystem
         private static readonly int WaveData = Shader.PropertyToID("waveData");
         private static readonly int AbsorptionScatteringRamp = Shader.PropertyToID("_AbsorptionScatteringRamp");
         private static readonly int DepthCamZParams = Shader.PropertyToID("_VeraslWater_DepthCamParams");
+        public static readonly int WaterLevel = Shader.PropertyToID("_WaterLevel");
+
+        [RuntimeInitializeOnLoadMethod]
+        private static void RuntimeInitializeOnLoad()
+        {
+            var found = FindObjectsByType<Water>(FindObjectsSortMode.None);
+            if (found.Length == 0) return;
+            Debug.Assert(found.Length == 1); // Should be one and only one.
+            Instance = found[0];
+
+            GerstnerWavesJobs.Init();
+        }
 
         private void OnEnable()
         {
@@ -70,13 +74,30 @@ namespace WaterSystem
                                    Application.platform != RuntimePlatform.Android;
             else
                 _useComputeBuffer = false;
-            Init();
+
+            if (RenderPipelineManager.currentPipeline != null)
+            {
+                Init();
+            }
+            else
+            {
+                RenderPipelineManager.activeRenderPipelineCreated += DeferredInit;
+            }
+
             RenderPipelineManager.beginCameraRendering += BeginCameraRendering;
 
             if(resources == null)
             {
                 resources = Resources.Load("WaterResources") as WaterResources;
             }
+        }
+
+        private void DeferredInit()
+        {
+            RenderPipelineManager.activeRenderPipelineCreated -= DeferredInit;
+            if (this == null || !isActiveAndEnabled)
+                return;
+            Init();
         }
 
         private void OnDisable() {
@@ -91,6 +112,7 @@ namespace WaterSystem
         void Cleanup()
         {
             RenderPipelineManager.beginCameraRendering -= BeginCameraRendering;
+            RenderPipelineManager.activeRenderPipelineCreated -= DeferredInit;
             if (_depthCam)
             {
                 _depthCam.targetTexture = null;
@@ -172,7 +194,7 @@ namespace WaterSystem
                 resources = Resources.Load("WaterResources") as WaterResources;
             }
             if(Application.platform != RuntimePlatform.WebGLPlayer) // TODO - bug with Opengl depth
-                Invoke(nameof(CaptureDepthMap), 1.0f);
+                CaptureDepthMap();
         }
 
         private void LateUpdate()
@@ -206,6 +228,7 @@ namespace WaterSystem
 
             _waveHeight = transform.position.y;
 
+            Shader.SetGlobalFloat(WaterLevel, gameObject.transform.position.y);
             Shader.SetGlobalFloat(WaveHeight, _waveHeight);
             Shader.SetGlobalFloat(MaxWaveHeight, _maxWaveHeight);
             Shader.SetGlobalFloat(MaxDepth, surfaceData._waterMaxVisibility);
@@ -248,9 +271,6 @@ namespace WaterSystem
                 Shader.DisableKeyword("USE_STRUCTURED_BUFFER");
                 Shader.SetGlobalVectorArray(WaveData, GetWaveData());
             }
-            //CPU side
-            if(GerstnerWavesJobs.Initialized == false && Application.isPlaying)
-                GerstnerWavesJobs.Init();
         }
 
         private Vector4[] GetWaveData()
@@ -370,7 +390,7 @@ namespace WaterSystem
             //Generate RT
             if (!_depthTex)
                 _depthTex = new RenderTexture(1024, 1024, 24, RenderTextureFormat.Depth, RenderTextureReadWrite.Linear);
-            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES2 || SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3)
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3)
             {
                 _depthTex.filterMode = FilterMode.Point;
             }

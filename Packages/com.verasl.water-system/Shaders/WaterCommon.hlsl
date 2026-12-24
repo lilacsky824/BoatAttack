@@ -68,7 +68,16 @@ float2 AdjustedDepth(half2 uvs, half4 additionalData)
 {
 	float rawD = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, sampler_ScreenTextures_linear_clamp, uvs);
 	float d = LinearEyeDepth(rawD, _ZBufferParams);
-	return float2(d * additionalData.x - additionalData.y, (rawD * -_ProjectionParams.x) + (1-UNITY_REVERSED_Z));
+
+	// TODO: Changing the usage of UNITY_REVERSED_Z this way to fix testing, but I'm not sure the original code is correct anyway.
+	// In OpenGL, rawD should already have be remmapped before converting depth to linear eye depth.
+#if UNITY_REVERSED_Z
+	float offset = 0;
+#else
+	float offset = 1;
+#endif
+	
+ 	return float2(d * additionalData.x - additionalData.y, (rawD * -_ProjectionParams.x) + offset);
 }
 
 float WaterTextureDepth(float3 posWS)
@@ -88,6 +97,7 @@ float3 WaterDepth(float3 posWS, half4 additionalData, half2 screenUVs)// x = sea
 half3 Refraction(half2 distortion, half depth, real depthMulti)
 {
 	half3 output = SAMPLE_TEXTURE2D_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture_linear_clamp, distortion, depth * 0.25).rgb;
+	output *= GetInvPreExposureMultiplier(); // The opaque texture is already exposed
 	output *= Absorption((depth) * depthMulti);
 	return output;
 }
@@ -112,7 +122,7 @@ half4 AdditionalData(float3 postionWS, WaveStruct wave)
 
 WaterVertexOutput WaveVertexOperations(WaterVertexOutput input)
 {
-#if defined(_STATIC_WATER)
+#ifdef _STATIC_SHADER
 	float time = 0;
 #else
 	float time = _Time.y;
@@ -194,8 +204,8 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 
 	// Depth
 	float3 depth = WaterDepth(IN.posWS, IN.additionalData, screenUV.xy);// TODO - hardcoded shore depth UVs
-	//return half4(0, frac(ceil(depth.y) / _MaxDepth), frac(IN.posWS.y), 1);
-	half depthMulti = 1 / _MaxDepth;
+	half depthMulti = _Density / _MaxDepth;
+	float edgeFade = saturate(depth * _Density);
 
     // Detail waves
 	half2 detailBump1 = SAMPLE_TEXTURE2D(_SurfaceMap, sampler_SurfaceMap, IN.uv.zw).xy * 2 - 1;
@@ -206,9 +216,21 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 	IN.normal += half3(1-waterFX.y, 0.5h, 1-waterFX.z) - 0.5;
 	IN.normal = normalize(IN.normal);
 
+    // Distortion
+	half2 distortion = DistortionUVs(depth.x, IN.normal);
+	distortion = screenUV.xy + distortion;// * clamp(depth.x, 0, 5);
+	float d = depth.x;
+	depth.xz = AdjustedDepth(distortion, IN.additionalData);
+	distortion = depth.x < 0 ? screenUV.xy : distortion;
+	depth.x = depth.x < 0 ? d : depth.x;
+
+    // Fresnel
+	half fresnelTerm = CalculateFresnelTerm(IN.normal, IN.viewDir.xyz);
+
 	// Lighting
 	Light mainLight = GetMainLight(TransformWorldToShadowCoord(IN.posWS));
-    half shadow = SoftShadows(screenUV, IN.posWS);
+    half shadow = SoftShadows(screenUV, IN.posWS, IN.viewDir.xyz, depth.x);
+    shadow = lerp(1 - _ShadowIntensity, 1, shadow);
     half3 GI = SampleSH(IN.normal);
 
     // SSS
@@ -217,7 +239,7 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
     half3 sss = directLighting * shadow + GI;
 
 	// Foam
-	half3 foamMap = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap,  IN.uv.zw).rgb; //r=thick, g=medium, b=light
+	half3 foamMap = SAMPLE_TEXTURE2D(_FoamMap, sampler_FoamMap,  IN.uv.zw * _FoamScale).rgb; //r=thick, g=medium, b=light
 	half depthEdge = saturate(depth.x * 20);
 	half waveFoam = saturate(IN.additionalData.z - 0.75 * 0.5); // wave tips
 	half depthAdd = saturate(1 - depth.x * 4) * 0.5;
@@ -228,22 +250,10 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 	// Foam lighting
 	half3 foam = foamMask.xxx * (mainLight.shadowAttenuation * mainLight.color + GI);
 
-	// Distortion
-	half2 distortion = DistortionUVs(depth.x, IN.normal);
-	distortion = screenUV.xy + distortion;// * clamp(depth.x, 0, 5);
-	float d = depth.x;
-	depth.xz = AdjustedDepth(distortion, IN.additionalData);
-	distortion = depth.x < 0 ? screenUV.xy : distortion;
-	depth.x = depth.x < 0 ? d : depth.x;
-
-	// Fresnel
-	half fresnelTerm = CalculateFresnelTerm(IN.normal, IN.viewDir.xyz);
-	//return fresnelTerm.xxxx;
-
     BRDFData brdfData;
     half alpha = 1;
     InitializeBRDFData(half3(0, 0, 0), 0, half3(1, 1, 1), 0.95, alpha, brdfData);
-	half3 spec = DirectBDRF(brdfData, IN.normal, mainLight.direction, IN.viewDir) * shadow * mainLight.color;
+	half3 spec = DirectBDRF(brdfData, IN.normal, mainLight.direction, IN.viewDir, true) * shadow * mainLight.color;
 #ifdef _ADDITIONAL_LIGHTS
     uint pixelLightCount = GetAdditionalLightsCount();
     for (uint lightIndex = 0u; lightIndex < pixelLightCount; ++lightIndex)
@@ -253,21 +263,23 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
         sss += light.distanceAttenuation * light.color;
     }
 #endif
-
-    sss *= Scattering(depth.x * depthMulti);
+	spec *= edgeFade;
+    sss *= Scattering(depth.x * depthMulti) * INV_PI;
+	foam *= INV_PI;
 
 	// Reflections
-	half3 reflection = SampleReflections(IN.normal, IN.viewDir.xyz, screenUV.xy, 0.0);
+	half3 reflection = SampleReflections(IN.normal, IN.viewDir.xyz, IN.posWS, screenUV.xy, _ReflectionRoughness);
 
 	// Refraction
 	half3 refraction = Refraction(distortion, depth.x, depthMulti);
 
 	// Do compositing
-	half3 comp = lerp(lerp(refraction, reflection, fresnelTerm) + sss + spec, foam, foamMask); //lerp(refraction, color + reflection + foam, 1-saturate(1-depth.x * 25));
+	half3 comp = lerp(lerp(refraction, reflection, fresnelTerm  * _Reflection) + sss + spec, foam, foamMask); //lerp(refraction, color + reflection + foam, 1-saturate(1-depth.x * 25));
 
 	// Fog
     float fogFactor = IN.fogFactorNoise.x;
     comp = MixFog(comp, fogFactor);
+    comp = ClampExposed(GetPreExposureMultiplier() * comp);
 #if defined(_DEBUG_FOAM)
     return half4(foamMask.xxx, 1);
 #elif defined(_DEBUG_SSS)
@@ -285,7 +297,7 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 #elif defined(_DEBUG_WATERDEPTH)
     return half4(frac(depth), 1);
 #else
-    return half4(comp, 1);
+    return half4(comp, edgeFade) ;
 #endif
 }
 

@@ -4,18 +4,16 @@ using Unity.Jobs;
 using Unity.Burst;
 using Unity.Mathematics;
 using Unity.Collections;
-using UnityEngine.Rendering.Universal;
 using WaterSystem.Data;
 
 namespace WaterSystem
 {
 	/// <summary>
-	/// C# Jobs system version of the Gerstner waves implimentation
+	/// C# Jobs system version of the Gerstner waves implementation
 	/// </summary>
-    public static class GerstnerWavesJobs
+    public class GerstnerWavesJobs
     {
         //General variables
-        public static bool Initialized;
         private static bool _firstFrame = true;
         private static bool _processing;
         private static int _waveCount;
@@ -27,11 +25,18 @@ namespace WaterSystem
         private static NativeArray<float3> _wavePos;
         private static NativeArray<float3> _waveNormal;
         private static JobHandle _waterHeightHandle;
-        static readonly Dictionary<int, int2> Registry = new Dictionary<int, int2>();
-
+        static readonly Dictionary<int, int2> Registry = new();
+        
         public static void Init()
         {
-            if(UniversalRenderPipeline.asset.debugLevel != PipelineDebugLevel.Disabled)
+            _waterHeightHandle.Complete();
+            _positionCount = 0;
+            _waveCount = 0;
+            _firstFrame = true;
+            _processing = false;
+            Registry.Clear();
+            
+            if(Debug.isDebugBuild)
                 Debug.Log("Initializing Gerstner Waves Jobs");
             //Wave data
             _waveCount = Water.Instance._waves.Length;
@@ -44,13 +49,11 @@ namespace WaterSystem
             _positions = new NativeArray<float3>(4096, Allocator.Persistent);
             _wavePos = new NativeArray<float3>(4096, Allocator.Persistent);
             _waveNormal = new NativeArray<float3>(4096, Allocator.Persistent);
-
-            Initialized = true;
         }
 
         public static void Cleanup()
         {
-            if(UniversalRenderPipeline.asset.debugLevel != PipelineDebugLevel.Disabled)
+            if(Debug.isDebugBuild)
                 Debug.Log("Cleaning up Gerstner Wave Jobs");
             _waterHeightHandle.Complete();
 
@@ -59,6 +62,7 @@ namespace WaterSystem
             _positions.Dispose();
             _wavePos.Dispose();
             _waveNormal.Dispose();
+            Registry.Clear();
         }
 
         public static void UpdateSamplePoints(ref NativeArray<float3> samplePoints, int guid)
@@ -95,13 +99,19 @@ namespace WaterSystem
             
             _processing = true;
 
+#if STATIC_EVERYTHING
+            var t = 0.0f;
+#else
+            var t = Time.time;
+#endif
+
             // Buoyant Object Job
             var waterHeight = new HeightJob()
             {
                 WaveData = _waveData,
                 Position = _positions,
                 OffsetLength = new int2(0, _positions.Length),
-                Time = Time.time,
+                Time = t,
                 OutPosition = _wavePos,
                 OutNormal = _waveNormal
             };

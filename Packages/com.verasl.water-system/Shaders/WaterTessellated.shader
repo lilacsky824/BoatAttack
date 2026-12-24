@@ -4,6 +4,7 @@
 	{
 		_TessellationEdgeLength ("Tessellation Edge Length", Range(5, 100)) = 50
 		_BumpScale("Detail Wave Amount", Range(0, 1)) = 0.2//fine detail multiplier
+		_ShadowIntensity("Shadow Intensity", Range(0, 1)) = 0.5
 	}
 	SubShader
 	{
@@ -24,11 +25,20 @@
 						
 			#pragma multi_compile _REFLECTION_CUBEMAP _REFLECTION_PROBES _REFLECTION_PLANARREFLECTION
 			#pragma multi_compile _ USE_STRUCTURED_BUFFER
-            
+
             // -------------------------------------
             // Lightweight Pipeline keywords
+            #pragma multi_compile _ _EXPOSURE
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS
             #pragma multi_compile _ _SHADOWS_SOFT
+
+            // -------------------------------------
+            // Reflection probe atlas / Forward+ + Screen Space Reflection support.
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
+            #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_REFLECTION
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             
             //--------------------------------------
             // GPU Instancing

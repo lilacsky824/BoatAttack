@@ -5,7 +5,12 @@
 
 CBUFFER_START(UnityPerMaterial)
 half _BumpScale;
+half _Reflection;
+half _ReflectionRoughness;
+half _Density;
+half _ShadowIntensity;
 half4 _DitherPattern_TexelSize;
+float _FoamScale;
 CBUFFER_END
 half _MaxDepth;
 half _MaxWaveHeight;
