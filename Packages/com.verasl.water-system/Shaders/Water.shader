@@ -47,6 +47,7 @@
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
             #pragma multi_compile_fragment _ _SCREEN_SPACE_REFLECTION
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_IRRADIANCE
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
 
 			//--------------------------------------
@@ -60,6 +61,30 @@
 			//non-tess
 			#pragma vertex WaterVertex
 			#pragma fragment WaterFragment
+
+			ENDHLSL
+		}
+
+		// Screen Space Reflection reads the water surface from here when its mode is "Opaques And Transparents"
+		Pass
+		{
+			Name "DepthNormals"
+			Tags{"LightMode" = "DepthNormals"}
+
+			ZWrite On
+
+			HLSLPROGRAM
+			#pragma multi_compile _ USE_STRUCTURED_BUFFER
+			#pragma multi_compile _ _STATIC_SHADER
+			#pragma multi_compile_fragment _ _WRITE_SMOOTHNESS
+			#pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+			#pragma multi_compile_instancing
+
+			#define WATER_DEPTH_NORMALS_PASS
+			#include "WaterCommon.hlsl"
+
+			#pragma vertex WaterVertex
+			#pragma fragment WaterDepthNormalsFragment
 
 			ENDHLSL
 		}

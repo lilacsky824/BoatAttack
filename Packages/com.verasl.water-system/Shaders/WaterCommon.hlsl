@@ -4,6 +4,7 @@
 #define SHADOWS_SCREEN 0
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PackNormalsTexture.hlsl"
 #include "WaterInput.hlsl"
 #include "CommonUtilities.hlsl"
 #include "GerstnerWaves.hlsl"
@@ -153,8 +154,10 @@ WaterVertexOutput WaveVertexOperations(WaterVertexOutput input)
 #endif
 
     // Dynamic displacement
+#ifndef WATER_DEPTH_NORMALS_PASS // the effects map may not be rendered yet at that point of the frame
 	half4 waterFX = SAMPLE_TEXTURE2D_LOD(_WaterFXMap, sampler_ScreenTextures_linear_clamp, screenUV.xy, 0);
 	input.posWS.y += waterFX.w * 2 - 1;
+#endif
 
 	// After waves
 	input.clipPos = TransformWorldToHClip(input.posWS);
@@ -248,7 +251,13 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 	half3 foamBlend = SAMPLE_TEXTURE2D(_AbsorptionScatteringRamp, sampler_AbsorptionScatteringRamp, half2(foamBlendMask, 0.66)).rgb;
 	half foamMask = saturate(length(foamMap * foamBlend) * 1.5 - 0.1);
 	// Foam lighting
-	half3 foam = foamMask.xxx * (mainLight.shadowAttenuation * mainLight.color + GI);
+	half3 foamGI = GI;
+#if defined(_SCREEN_SPACE_IRRADIANCE)
+	// The ambient probe ignores occlusion. Foam lies in shallow water, so the indirect light of the ground below fits.
+	foamGI = SampleScreenSpaceGI(IN.clipPos.xy, GetInvPreExposureMultiplier());
+#endif
+	half foamNdotL = saturate(dot(IN.normal, mainLight.direction));
+	half3 foam = foamMask.xxx * (mainLight.shadowAttenuation * foamNdotL * mainLight.color + foamGI);
 
     BRDFData brdfData;
     half alpha = 1;
@@ -299,6 +308,25 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 #else
     return half4(comp, edgeFade) ;
 #endif
+}
+
+// Fragment for the DepthNormals pass, which lets Screen Space Reflection trace from the water surface
+half4 WaterDepthNormalsFragment(WaterVertexOutput IN) : SV_Target
+{
+	UNITY_SETUP_INSTANCE_ID(IN);
+
+	// Same detail waves as WaterFragment. The baked water depth replaces the view depth, which is not available here.
+	half2 detailBump1 = SAMPLE_TEXTURE2D(_SurfaceMap, sampler_SurfaceMap, IN.uv.zw).xy * 2 - 1;
+	half2 detailBump2 = SAMPLE_TEXTURE2D(_SurfaceMap, sampler_SurfaceMap, IN.uv.xy).xy * 2 - 1;
+	half waterDepth = WaterTextureDepth(IN.posWS) + IN.posWS.y;
+	half2 detailBump = (detailBump1 + detailBump2 * 0.5) * saturate(waterDepth * 0.25 + 0.25);
+	float3 normalWS = normalize(IN.normal + half3(detailBump.x, 0, detailBump.y) * _BumpScale);
+
+	half4 output = half4(PackNormalWSToTexture(normalWS), 0);
+#if defined(_WRITE_SMOOTHNESS)
+	output.a = 1 - _ReflectionRoughness;
+#endif
+	return output;
 }
 
 #endif // WATER_COMMON_INCLUDED
