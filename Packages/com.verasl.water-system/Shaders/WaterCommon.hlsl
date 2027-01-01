@@ -232,6 +232,9 @@ half4 WaterFragment(WaterVertexOutput IN) : SV_Target
 
 	// Lighting
 	Light mainLight = GetMainLight(TransformWorldToShadowCoord(IN.posWS));
+#if defined(_SHADOWS_PCSS)
+	mainLight.shadowAttenuation = SampleMainLightRealtimeShadow(TransformWorldToShadowCoord(IN.posWS), IN.posWS, true, IN.clipPos.xy);
+#endif
     half shadow = SoftShadows(screenUV, IN.posWS, IN.viewDir.xyz, depth.x);
     shadow = lerp(1 - _ShadowIntensity, 1, shadow);
     half3 GI = SampleSH(IN.normal);

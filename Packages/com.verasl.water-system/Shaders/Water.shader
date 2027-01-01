@@ -38,6 +38,7 @@
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _ADDITIONAL_LIGHT_SHADOWS
             #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _SHADOWS_PCSS
 
             // -------------------------------------
             // Reflection probe atlas / Forward+ + Screen Space Reflection support.
